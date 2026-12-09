@@ -8,7 +8,6 @@ h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:0 0 8px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
 input{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
-button.gray{background:#888}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
@@ -28,8 +27,14 @@ tr.me td{background:#fff8d6}
 <div style="height:48px"></div>
 
 <div class="card" style="border:2px solid #dfe6f5">
-<h2>云端已录入的数据(只读,实时)</h2>
+<h2>贡献分排名(只读,实时)</h2>
 <div style="font-size:12px;color:#666;margin-bottom:8px">赛季:<b id="vseason"></b> · <span id="vinfo"></span> · <a href="#" onclick="loadCloud();return false">立即刷新</a></div>
+<div style="overflow:auto"><table id="rank"></table></div>
+<p id="rnote" style="font-size:12px;color:#666;margin:8px 0 0"></p>
+</div>
+
+<div class="card" style="border:2px solid #dfe6f5">
+<h2>云端已录入的原始数据(只读)</h2>
 <div style="overflow:auto"><table id="view"></table></div>
 </div></div>
 <script>
@@ -38,6 +43,8 @@ const SUPABASE_KEY='sb_publishable_PMsOo2rjJ57bYDMlU8RKHA_7-Loh_X6';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PRM={alpha:0.8,lam:0.5,E0:2.4,gamma:1.2,k:0.5};
+const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
 const dt=new Date();
 $('season').value=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
 let h='';
@@ -53,31 +60,68 @@ try{
 function saveDraft(){const o={season:$('season').value};FIELDS.forEach(k=>o[k]=$(k).value);localStorage.setItem('cwl_draft',JSON.stringify(o))}
 FIELDS.concat('season').forEach(f=>$(f).addEventListener('input',saveDraft));
 
-let cloudSeason='';
+function rankRows(rows){
+ const A=7;
+ const ov=[];rows.forEach(r=>(r.attacks||[]).forEach(x=>{if(x&&x.o>0)ov.push(x.o)}));
+ const Obar=ov.length?ov.reduce((s,x)=>s+x,0)/ov.length:1;
+ const bv=rows.filter(r=>r.prosperity>0).map(r=>+r.prosperity);
+ const Bbar=bv.length?bv.reduce((s,x)=>s+x,0)/bv.length:1;
+ let noPros=0;
+ const out=rows.map(r=>{
+  let n=0,sum=0;const det=[];
+  const hasB=r.prosperity>0;if(!hasB)noPros++;
+  const lnB=hasB?Math.log(r.prosperity/Bbar):0;
+  (r.attacks||[]).slice(0,A).forEach(a=>{
+   if(!a||!(a.o>0)){det.push('—');return}
+   n++;
+   const R=a.s+0.5*a.d/100;
+   const u=Math.log(a.o/Obar)-PRM.lam*lnB;
+   const W=clip(Math.exp(PRM.alpha*u),0.5,2.0);
+   const E=clip(PRM.E0-PRM.gamma*u,0.5,2.8);
+   const C=W*R+PRM.k*(R-E);sum+=C;det.push(C.toFixed(2));
+  });
+  while(det.length<A)det.push('—');
+  return {player:r.player,th:r.th,pros:r.prosperity,n,partial:sum,score:n===A?sum:0,det};
+ });
+ out.sort((a,b)=>(b.n===A)-(a.n===A)||b.score-a.score||b.partial-a.partial);
+ return {out,Obar,Bbar,noPros};
+}
+
 async function loadCloud(){
- const season=$('season').value.trim();cloudSeason=season;
+ const season=$('season').value.trim();
  $('vseason').textContent=season;
  const {data,error}=await sb.from('submissions').select('*').eq('season',season).order('created_at',{ascending:false});
  if(error){$('vinfo').innerHTML='<span class="err">读取失败:'+esc(error.message)+'</span>';return}
  const seen=new Set(),rows=[];
  data.forEach(r=>{if(!seen.has(r.player)){seen.add(r.player);rows.push(r)}});
- rows.sort((a,b)=>a.player.localeCompare(b.player,'zh'));
  const me=$('player').value.trim();
- let t='<tr><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th>';
- for(let j=1;j<=7;j++)t+=`<th>第${j}场<br>黑油/星/%</th>`;
- t+='<th>更新时间</th></tr>';
- rows.forEach(r=>{
-  const at=(r.attacks||[]);const n=at.filter(a=>a).length;
-  t+=`<tr class="${r.player===me?'me':''}"><td>${esc(r.player)}</td><td>${r.th}</td><td>${r.prosperity==null?'—':esc(r.prosperity)}</td><td>${n}/7</td>`;
-  for(let j=0;j<7;j++){const a=at[j];t+=a?`<td>${esc(a.o)}/${esc(a.s)}/${esc(a.d)}</td>`:'<td style="color:#bbb">—</td>'}
-  t+=`<td style="white-space:nowrap">${new Date(r.created_at).toLocaleString()}</td></tr>`;
+
+ const {out,Obar,Bbar,noPros}=rankRows(rows);
+ let t='<tr><th>排名</th><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th><th>Score</th><th>各场贡献</th></tr>';
+ let rk=0;
+ out.forEach(o=>{
+  const full=o.n===7;if(full)rk++;
+  t+=`<tr class="${o.player===me?'me':''}"><td>${full?rk:'-'}</td><td>${esc(o.player)}</td><td>${o.th}</td><td>${o.pros>0?esc(o.pros):'<span style="color:#c00">未填</span>'}</td><td style="${full?'':'color:#c00;font-weight:bold'}">${o.n}/7${full?'':'(否决)'}</td><td><b>${o.score.toFixed(2)}</b></td><td style="white-space:nowrap">${o.det.join(' | ')}</td></tr>`;
  });
- if(!rows.length)t+='<tr><td colspan="12" style="color:#888">该赛季暂无数据</td></tr>';
- $('view').innerHTML=t;
+ if(!out.length)t+='<tr><td colspan="7" style="color:#888">该赛季暂无数据</td></tr>';
+ $('rank').innerHTML=t;
+ $('rnote').textContent=`计算基准:黑油均值 Ō=${Obar.toFixed(2)}(千),繁荣度均值 B̄=${Bbar.toFixed(2)};未填繁荣度的 ${noPros} 人按均值处理。7 场未打满者一票否决,不参与排名。分数随新数据实时变化。`;
+
+ const sorted=rows.slice().sort((a,b)=>a.player.localeCompare(b.player,'zh'));
+ let v='<tr><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th>';
+ for(let j=1;j<=7;j++)v+=`<th>第${j}场<br>黑油/星/%</th>`;
+ v+='<th>更新时间</th></tr>';
+ sorted.forEach(r=>{
+  const at=r.attacks||[];const n=at.filter(a=>a).length;
+  v+=`<tr class="${r.player===me?'me':''}"><td>${esc(r.player)}</td><td>${r.th}</td><td>${r.prosperity==null?'—':esc(r.prosperity)}</td><td>${n}/7</td>`;
+  for(let j=0;j<7;j++){const a=at[j];v+=a?`<td>${esc(a.o)}/${esc(a.s)}/${esc(a.d)}</td>`:'<td style="color:#bbb">—</td>'}
+  v+=`<td style="white-space:nowrap">${new Date(r.created_at).toLocaleString()}</td></tr>`;
+ });
+ if(!sorted.length)v+='<tr><td colspan="12" style="color:#888">该赛季暂无数据</td></tr>';
+ $('view').innerHTML=v;
  $('vinfo').textContent=`共 ${rows.length} 人 · 更新于 ${new Date().toLocaleTimeString()}`;
 }
-let tm;$('season').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)});
-$('player').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)});
+let tm;['season','player'].forEach(f=>$(f).addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)}));
 loadCloud();
 setInterval(()=>{if(!document.hidden)loadCloud()},30000);
 
@@ -97,7 +141,7 @@ async function submitData(){
  const {error}=await sb.from('submissions').insert({season,player,th,prosperity,attacks});
  if(error){m.className='msg err';m.textContent='提交失败:'+error.message;return}
  saveDraft();
- m.className='msg ok';m.textContent='提交成功!下方云端数据已刷新。之后有新进攻或要补填繁荣度,可再次提交,以最新一次为准。';
+ m.className='msg ok';m.textContent='提交成功!下方排名和数据已刷新。';
  loadCloud();
 }
 </script></body></html>
