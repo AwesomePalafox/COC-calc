@@ -6,11 +6,14 @@ body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
 h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:0 0 8px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
-input{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
+input,select{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box;background:#fff}
 input[type=number]{-moz-appearance:textfield;appearance:textfield}
 input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
 button.gray{background:#888}
+.tab{background:#e8ecf5;color:#234;margin:0 6px 6px 0;padding:7px 12px;font-size:14px}
+.tab.on{background:#2f6fed;color:#fff}
+.tab small{display:block;font-size:10px;opacity:.7}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
@@ -19,7 +22,7 @@ tr.me td{background:#fff8d6}
 .formula{font-family:Cambria,"Times New Roman",serif;font-size:15px;background:#fafafa;border-radius:6px;padding:8px 12px;line-height:1.9}
 </style><title>部落联赛数据填报</title></head>
 <body><div class="box"><div class="card"><h1>部落联赛数据填报</h1>
-<label>赛季(如 2026-12)</label><input id="season" style="width:140px">
+<label>赛季(由首领创建后才会出现在列表里)</label><select id="season" style="min-width:160px"></select>
 <label>游戏昵称</label><input id="player" style="width:200px" maxlength="30">
 <label>自己大本等级</label><input id="th" type="number" min="1" max="20" style="width:100px">
 <label>个人赛季末繁荣度(赛季结束后再填,平时可留空)</label><input id="prosperity" type="number" min="0" step="any" style="width:160px">
@@ -71,21 +74,38 @@ const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
 function bindStars(sid,did){for(let j=0;j<7;j++){$(sid+j).addEventListener('input',()=>{if($(sid+j).value==='3')$(did+j).value='100'})}}
 
 const PRM={alpha:0.8,lam:0.5,E0:2.4,gamma:1.2,k:0.5};
-const dt=new Date();
-$('season').value=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
 let h='';
 for(let j=0;j<7;j++)h+=`<tr><td>${j+1}</td><td><input type="number" min="0" step="any" id="o${j}" style="width:90px" placeholder="如14.5"></td><td><input type="number" min="0" max="3" id="s${j}" style="width:70px"></td><td><input type="number" min="0" max="100" id="d${j}" style="width:80px"></td></tr>`;
 $('tb').insertAdjacentHTML('beforeend',h);
 bindStars('s','d');
-const FIELDS=['player','th','prosperity'];
-for(let j=0;j<7;j++)FIELDS.push('o'+j,'s'+j,'d'+j);
-try{
- const dr=JSON.parse(localStorage.getItem('cwl_draft')||'{}');
- if(dr.season===$('season').value)FIELDS.forEach(f=>{if(dr[f]!==undefined)$(f).value=dr[f]});
- else{$('player').value=dr.player||'';$('th').value=dr.th||''}
-}catch(e){}
-function saveDraft(){const o={season:$('season').value};FIELDS.forEach(k=>o[k]=$(k).value);localStorage.setItem('cwl_draft',JSON.stringify(o))}
-FIELDS.concat('season').forEach(f=>$(f).addEventListener('input',saveDraft));
+const BODY=['prosperity'];for(let j=0;j<7;j++)BODY.push('o'+j,'s'+j,'d'+j);
+const jget=(k)=>{try{return JSON.parse(localStorage.getItem(k)||'{}')}catch(e){return{}}};
+function saveDraft(){
+ localStorage.setItem('cwl_profile',JSON.stringify({player:$('player').value,th:$('th').value}));
+ const s=$('season').value;if(!s)return;
+ const all=jget('cwl_drafts');const o={};BODY.forEach(k=>o[k]=$(k).value);all[s]=o;
+ localStorage.setItem('cwl_drafts',JSON.stringify(all));
+}
+function restoreDraft(){
+ const p=jget('cwl_profile');$('player').value=p.player||$('player').value||'';$('th').value=p.th||$('th').value||'';
+ const o=jget('cwl_drafts')[$('season').value]||{};
+ BODY.forEach(k=>$(k).value=o[k]===undefined?'':o[k]);
+}
+BODY.concat(['player','th']).forEach(f=>$(f).addEventListener('input',saveDraft));
+
+async function loadSeasons(){
+ const {data,error}=await sb.from('seasons').select('name').order('name',{ascending:false});
+ const sel=$('season');
+ if(error){$('msg').className='msg err';$('msg').textContent='读取赛季失败:'+error.message;return false}
+ const prev=sel.value||localStorage.getItem('cwl_last_season')||'';
+ const names=(data||[]).map(x=>x.name);
+ if(!names.length){sel.innerHTML='<option value="">首领尚未创建赛季</option>';sel.disabled=true;return prev!==''}
+ sel.disabled=false;
+ sel.innerHTML=names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+ sel.value=names.includes(prev)?prev:names[0];
+ return sel.value!==prev;
+}
+$('season').addEventListener('change',()=>{localStorage.setItem('cwl_last_season',$('season').value);restoreDraft();loadCloud()});
 
 function rankRows(rows){
  const A=7;
@@ -117,7 +137,8 @@ function rankRows(rows){
 
 async function loadCloud(){
  const season=$('season').value.trim();
- $('vseason').textContent=season;
+ $('vseason').textContent=season||'—';
+ if(!season){$('rank').innerHTML='';$('view').innerHTML='';$('vinfo').textContent='暂无赛季';return}
  const {data,error}=await sb.from('submissions').select('*').eq('season',season).order('created_at',{ascending:false});
  if(error){$('vinfo').innerHTML='<span class="err">读取失败:'+esc(error.message)+'</span>';return}
  const seen=new Set(),rows=[];
@@ -147,14 +168,15 @@ async function loadCloud(){
  $('view').innerHTML=v;
  $('vinfo').textContent=`共 ${rows.length} 人 · 更新于 ${new Date().toLocaleTimeString()}`;
 }
-let tm;['season','player'].forEach(f=>$(f).addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)}));
-loadCloud();
-setInterval(()=>{if(!document.hidden)loadCloud()},30000);
+let tm;$('player').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)});
+(async()=>{await loadSeasons();restoreDraft();loadCloud();
+ setInterval(async()=>{if(document.hidden)return;const ch=await loadSeasons();if(ch)restoreDraft();loadCloud()},30000)})();
 
 async function submitData(){
  const m=$('msg');m.className='msg';m.textContent='';
  const season=$('season').value.trim(),player=$('player').value.trim(),th=parseInt($('th').value);
- if(!season||!player||!th){m.className='msg err';m.textContent='请填写赛季、昵称和本数';return}
+ if(!season){m.className='msg err';m.textContent='请先选择赛季(需首领先创建)';return}
+ if(!player||!th){m.className='msg err';m.textContent='请填写昵称和本数';return}
  const attacks=[];
  for(let j=0;j<7;j++){
   const o=$('o'+j).value,s=$('s'+j).value,dd=$('d'+j).value;

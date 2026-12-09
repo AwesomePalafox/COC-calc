@@ -6,11 +6,14 @@ body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
 h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:0 0 8px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
-input{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
+input,select{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box;background:#fff}
 input[type=number]{-moz-appearance:textfield;appearance:textfield}
 input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
 button.gray{background:#888}
+.tab{background:#e8ecf5;color:#234;margin:0 6px 6px 0;padding:7px 12px;font-size:14px}
+.tab.on{background:#2f6fed;color:#fff}
+.tab small{display:block;font-size:10px;opacity:.7}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
@@ -25,18 +28,26 @@ tr.me td{background:#fff8d6}
 <p><button onclick="login()">登录</button></p><div id="lmsg" class="msg err"></div></div>
 
 <div id="app" style="display:none">
+<div class="card"><h2>赛季</h2>
+<input id="newSeason" placeholder="20xx-xx,如 2027-01" maxlength="7" style="width:190px">
+<button onclick="createSeason()">创建 / 打开赛季</button><button class="gray" onclick="logout()">退出</button>
+<div id="smsg" class="msg"></div>
+<p style="font-size:12px;color:#666;margin:10px 0 6px">最近有数据交互的 12 个赛季(点选即可调用和预览;成员页的下拉菜单只会出现已创建的赛季):</p>
+<div id="tabs"></div></div>
+
 <div class="card"><h2>首领录入(可代任何人录入或修正)</h2>
+<p style="margin:0 0 6px;font-size:14px">当前赛季:<b id="curLabel" style="color:#2f6fed">未选择</b></p>
 <label>玩家昵称</label><input id="e_player" style="width:200px" maxlength="30">
 <label>大本等级</label><input id="e_th" type="number" min="1" max="20" style="width:100px">
 <label>赛季末繁荣度</label><input id="e_pros" type="number" min="0" step="any" style="width:160px">
-<p style="font-size:12px;color:#666">赛季取自下方排名区的赛季框。奖励黑油取千位(14500 填 14.5)。没打的留空。星数填 3 时,摧毁率自动变为 100。同一赛季、同一玩家以最新录入为准,修正只需重新录入一次;排名表点「载入」可把该玩家现有数据填进这里再修改。</p>
+<p style="font-size:12px;color:#666">奖励黑油取千位(14500 填 14.5)。没打的留空。星数填 3 时,摧毁率自动变为 100。同一赛季、同一玩家以最新录入为准,修正只需重新录入一次;排名表点「载入」可把该玩家现有数据填进这里再修改。</p>
 <table id="entry" style="max-width:520px"><tr><th>场次</th><th>黑油(千)</th><th>星数(0-3)</th><th>摧毁率%</th></tr></table>
 <p><button onclick="addEntry()">录入到当前赛季</button><button class="gray" onclick="clearEntry()">清空</button></p>
 <div id="emsg" class="msg"></div></div>
 
 <div class="card"><h2>排名</h2>
-赛季:<input id="season" style="width:110px">
-<button onclick="load()">加载</button><button class="gray" onclick="logout()">退出</button><button class="gray" onclick="exportCSV()">导出CSV</button>
+赛季:<input id="season" readonly style="width:110px;background:#f0f0f0">
+<button onclick="load()">刷新</button><button class="gray" onclick="exportCSV()">导出CSV</button>
 <div id="prm" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"></div>
 <div id="info" class="msg"></div>
 <div style="overflow:auto;margin-top:8px"><table id="res"></table></div>
@@ -54,9 +65,9 @@ function bindStars(sid,did){for(let j=0;j<7;j++){$(sid+j).addEventListener('inpu
 
 const P0=[['alpha','α',0.8],['lam','λ',0.5],['E0','E₀',2.4],['gamma','γ',1.2],['k','k',0.5],['Obar','Ō黑油均值(空=自动)',''],['Bbar','B̄繁荣度均值(空=自动)','']];
 P0.forEach(p=>$('prm').insertAdjacentHTML('beforeend',`<label style="margin:0">${p[1]}<br><input id="${p[0]}" type="number" step="0.01" value="${p[2]}" style="width:90px;padding:4px"></label>`));
-const dt=new Date();$('season').value=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
 const num=id=>{const v=$(id).value;return v===''?null:parseFloat(v)};
 let rows=[],out=[];
+const SEASON_RE=/^20\d{2}-(0[1-9]|1[0-2])$/;
 
 (function(){
  let h='';
@@ -64,7 +75,37 @@ let rows=[],out=[];
  $('entry').insertAdjacentHTML('beforeend',h);
  bindStars('e_s','e_d');
 })();
-function clearEntry(){document.querySelectorAll('#app .card:first-of-type input').forEach(e=>e.value='');$('emsg').textContent=''}
+
+async function loadTabs(){
+ const [a,b]=await Promise.all([
+  sb.from('seasons').select('name,created_at'),
+  sb.from('submissions').select('season,created_at').order('created_at',{ascending:false}).limit(3000)]);
+ const last={};
+ (a.data||[]).forEach(s=>{last[s.name]=s.created_at});
+ (b.data||[]).forEach(s=>{if(!last[s.season]||s.created_at>last[s.season])last[s.season]=s.created_at});
+ const list=Object.entries(last).sort((x,y)=>y[1].localeCompare(x[1])).slice(0,12);
+ const cur=$('season').value;
+ $('tabs').innerHTML=list.map(([n,t])=>`<button class="tab ${n===cur?'on':''}" onclick="pickSeason('${esc(n)}')">${esc(n)}<small>${new Date(t).toLocaleDateString()}</small></button>`).join('')||'<span style="color:#888;font-size:13px">还没有赛季,请在上方输入名称创建。</span>';
+ return list;
+}
+function pickSeason(n){
+ $('season').value=n;$('curLabel').textContent=n;
+ $('emsg').textContent='';load();loadTabs();
+}
+async function createSeason(){
+ const m=$('smsg');m.className='msg';m.textContent='';
+ const n=$('newSeason').value.trim();
+ if(!SEASON_RE.test(n)){m.className='msg err';m.textContent='格式应为 20xx-xx,例如 2027-01(月份 01-12)';return}
+ const {data}=await sb.from('seasons').select('name').eq('name',n);
+ if(!data||!data.length){
+  const {error}=await sb.from('seasons').insert({name:n});
+  if(error){m.className='msg err';m.textContent='创建失败:'+error.message;return}
+  m.className='msg ok';m.textContent='已创建赛季 '+n+',成员页的下拉菜单里现在可以选到它。';
+ }else{m.className='msg ok';m.textContent='赛季 '+n+' 已存在,已切换。'}
+ $('newSeason').value='';pickSeason(n);
+}
+
+function clearEntry(){['e_player','e_th','e_pros'].forEach(i=>$(i).value='');for(let j=0;j<7;j++)['e_o','e_s','e_d'].forEach(p=>$(p+j).value='');$('emsg').textContent=''}
 function fillEntry(id){
  const r=rows.find(x=>x.id===id);if(!r)return;
  clearEntry();
@@ -75,7 +116,8 @@ function fillEntry(id){
 async function addEntry(){
  const m=$('emsg');m.className='msg';m.textContent='';
  const season=$('season').value.trim(),player=$('e_player').value.trim(),th=parseInt($('e_th').value);
- if(!season||!player||!th){m.className='msg err';m.textContent='请填写赛季(排名区)、玩家和本数';return}
+ if(!season){m.className='msg err';m.textContent='请先在上方创建或点选一个赛季';return}
+ if(!player||!th){m.className='msg err';m.textContent='请填写玩家和本数';return}
  const attacks=[];
  for(let j=0;j<7;j++){
   const o=$('e_o'+j).value,s=$('e_s'+j).value,dd=$('e_d'+j).value;
@@ -86,8 +128,8 @@ async function addEntry(){
  const pv=$('e_pros').value;
  const {error}=await sb.from('submissions').insert({season,player,th,prosperity:pv===''?null:parseFloat(pv),attacks});
  if(error){m.className='msg err';m.textContent='录入失败:'+error.message;return}
- m.className='msg ok';m.textContent='已录入 '+player+'('+season+')。';
- clearEntry();$('emsg').className='msg ok';$('emsg').textContent='已录入 '+player+'('+season+')。';load();
+ clearEntry();$('emsg').className='msg ok';$('emsg').textContent='已录入 '+player+'('+season+')。';
+ load();loadTabs();
 }
 
 async function login(){
@@ -96,10 +138,16 @@ async function login(){
  showApp();
 }
 async function logout(){await sb.auth.signOut();location.reload()}
-async function showApp(){$('loginBox').style.display='none';$('app').style.display='block';load()}
+async function showApp(){
+ $('loginBox').style.display='none';$('app').style.display='block';
+ const list=await loadTabs();
+ if(list.length)pickSeason(list[0][0]);
+}
 sb.auth.getSession().then(({data})=>{if(data.session)showApp()});
 async function load(){
- const {data,error}=await sb.from('submissions').select('*').eq('season',$('season').value.trim()).order('created_at',{ascending:false});
+ const s=$('season').value.trim();
+ if(!s){$('res').innerHTML='';$('info').textContent='请先选择赛季';return}
+ const {data,error}=await sb.from('submissions').select('*').eq('season',s).order('created_at',{ascending:false});
  if(error){$('info').className='msg err';$('info').textContent='读取失败:'+error.message;return}
  const seen=new Set();rows=[];
  data.forEach(r=>{if(!seen.has(r.player)){seen.add(r.player);rows.push(r)}});
@@ -146,6 +194,6 @@ async function del(id){
 function exportCSV(){
  let c='\uFEFF排名,玩家,本数,繁荣度,已打,Score\n';let rk=0;
  out.forEach(o=>{const f=o.n===7;if(f)rk++;c+=`${f?rk:'-'},${o.player},${o.th},${o.pros??''},${o.n},${o.score.toFixed(3)}\n`});
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download='cwl_scores.csv';a.click();
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download='cwl_scores_'+$('season').value+'.csv';a.click();
 }
 </script></body></html>
