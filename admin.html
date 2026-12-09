@@ -6,26 +6,23 @@ body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
 h1{font-size:19px;margin:4px 0 10px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
-input,select{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
+input{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
 button.gray{background:#888}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
-.msg{margin-top:8px;font-size:14px}
-.ok{color:#117a35}.err{color:#c00}
+.msg{margin-top:8px;font-size:14px}.ok{color:#117a35}.err{color:#c00}
 </style><title>首领后台</title></head>
 <body><div class="box" style="max-width:1000px">
 <div class="card" id="loginBox"><h1>首领登录</h1>
 <label>邮箱</label><input id="email" type="email" style="width:240px">
 <label>密码</label><input id="pw" type="password" style="width:240px">
 <p><button onclick="login()">登录</button></p><div id="lmsg" class="msg err"></div></div>
-
 <div id="app" style="display:none">
 <div class="card"><h1>后台</h1>
 赛季:<input id="season" style="width:110px">
-<button onclick="load()">加载</button><button class="gray" onclick="logout()">退出</button>
-<button class="gray" onclick="exportCSV()">导出CSV</button>
+<button onclick="load()">加载</button><button class="gray" onclick="logout()">退出</button><button class="gray" onclick="exportCSV()">导出CSV</button>
 <div id="prm" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"></div>
 <div id="info" class="msg"></div></div>
 <div class="card" style="overflow:auto"><table id="res"></table></div>
@@ -35,13 +32,12 @@ const SUPABASE_URL='https://tywmskhvvkvbbhiokwrm.supabase.co';
 const SUPABASE_KEY='sb_publishable_PMsOo2rjJ57bYDMlU8RKHA_7-Loh_X6';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const $=id=>document.getElementById(id);
-const P0=[['aHigh','α高',0.35],['aLow','α低',0.25],['E0','E₀',2.4],['gamma','γ',0.45],['k','k',0.5],['beta','β',0.1],['tbar','T̄(空=自动)','']];
-P0.forEach(p=>$('prm').insertAdjacentHTML('beforeend',`<label style="margin:0">${p[1]}<br><input id="${p[0]}" type="number" step="0.01" value="${p[2]}" style="width:80px;padding:4px"></label>`));
-const d=new Date();$('season').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+const P0=[['alpha','α',0.8],['lam','λ',0.5],['E0','E₀',2.4],['gamma','γ',1.2],['k','k',0.5],['Obar','Ō黑油均值(空=自动)',''],['Bbar','B̄繁荣度均值(空=自动)','']];
+P0.forEach(p=>$('prm').insertAdjacentHTML('beforeend',`<label style="margin:0">${p[1]}<br><input id="${p[0]}" type="number" step="0.01" value="${p[2]}" style="width:90px;padding:4px"></label>`));
+const dt=new Date();$('season').value=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
 const num=id=>{const v=$(id).value;return v===''?null:parseFloat(v)};
 const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
 let rows=[],out=[];
-
 async function login(){
  const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('pw').value});
  if(error){$('lmsg').textContent='登录失败:'+error.message;return}
@@ -50,7 +46,6 @@ async function login(){
 async function logout(){await sb.auth.signOut();location.reload()}
 async function showApp(){$('loginBox').style.display='none';$('app').style.display='block';load()}
 sb.auth.getSession().then(({data})=>{if(data.session)showApp()});
-
 async function load(){
  const {data,error}=await sb.from('submissions').select('*').eq('season',$('season').value.trim()).order('created_at',{ascending:false});
  if(error){$('info').className='msg err';$('info').textContent='读取失败:'+error.message;return}
@@ -61,25 +56,31 @@ async function load(){
 }
 function calc(){
  const A=7,prm={};P0.forEach(p=>prm[p[0]]=num(p[0]));
- let tbar=prm.tbar;
- if(tbar===null)tbar=rows.length?rows.reduce((a,r)=>a+r.th,0)/rows.length:0;
+ let Obar=prm.Obar;
+ if(Obar===null){const v=[];rows.forEach(r=>(r.attacks||[]).forEach(x=>{if(x&&x.o>0)v.push(x.o)}));Obar=v.length?v.reduce((s,x)=>s+x,0)/v.length:1}
+ let Bbar=prm.Bbar;
+ if(Bbar===null){const v=rows.filter(r=>r.prosperity>0).map(r=>+r.prosperity);Bbar=v.length?v.reduce((s,x)=>s+x,0)/v.length:1}
+ let noPros=0;
  out=rows.map(r=>{
   let n=0,sum=0;const det=[];
+  const hasB=r.prosperity>0;if(!hasB)noPros++;
+  const lnB=hasB?Math.log(r.prosperity/Bbar):0;
   (r.attacks||[]).slice(0,A).forEach(a=>{
-   if(!a){det.push('—');return}
+   if(!a||!(a.o>0)){det.push('—');return}
    n++;
-   const R=a.s+0.5*a.d/100,D=a.o-r.th,al=D>=0?prm.aHigh:prm.aLow;
-   const W=clip(1+al*D,0.3,2.0),E=clip(prm.E0-prm.gamma*D,0.5,2.8);
+   const R=a.s+0.5*a.d/100;
+   const u=Math.log(a.o/Obar)-prm.lam*lnB;
+   const W=clip(Math.exp(prm.alpha*u),0.5,2.0);
+   const E=clip(prm.E0-prm.gamma*u,0.5,2.8);
    const C=W*R+prm.k*(R-E);sum+=C;det.push(C.toFixed(2));
   });
   while(det.length<A)det.push('—');
-  const P=clip(1+prm.beta*(r.th-tbar),0.8,1.3);
-  return {player:r.player,th:r.th,n,P,sum,score:n===A?P*sum:0,det,id:r.id};
+  return {player:r.player,th:r.th,pros:r.prosperity,n,score:n===A?sum:0,det,id:r.id};
  }).sort((a,b)=>b.score-a.score);
- let t='<tr><th>排名</th><th>玩家</th><th>本数</th><th>已打</th><th>P</th><th>Σ</th><th>Score</th><th>各次贡献</th><th></th></tr>';
+ let t='<tr><th>排名</th><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th><th>Score</th><th>各次贡献</th><th></th></tr>';
  out.forEach((o,i)=>{const v=o.n<A;
-  t+=`<tr><td>${v?'-':i+1}</td><td>${o.player}</td><td>${o.th}</td><td style="${v?'color:#c00;font-weight:bold':''}">${o.n}/${A}${v?'(否决)':''}</td><td>${o.P.toFixed(2)}</td><td>${o.sum.toFixed(2)}</td><td><b>${o.score.toFixed(2)}</b></td><td>${o.det.join(' | ')}</td><td><button class="gray" style="padding:2px 8px;font-size:12px" onclick="del('${o.id}')">删除</button></td></tr>`});
- t+=`<tr><td colspan="9" style="text-align:left">T̄ = ${tbar.toFixed(2)}</td></tr>`;
+  t+=`<tr><td>${v?'-':i+1}</td><td>${o.player}</td><td>${o.th}</td><td>${o.pros>0?o.pros:'<span style="color:#c00">未填</span>'}</td><td style="${v?'color:#c00;font-weight:bold':''}">${o.n}/${A}${v?'(否决)':''}</td><td><b>${o.score.toFixed(2)}</b></td><td>${o.det.join(' | ')}</td><td><button class="gray" style="padding:2px 8px;font-size:12px" onclick="del('${o.id}')">删除</button></td></tr>`});
+ t+=`<tr><td colspan="8" style="text-align:left">Ō = ${Obar.toFixed(2)}(千黑油),B̄ = ${Bbar.toFixed(2)}。未填繁荣度的 ${noPros} 人按联盟均值处理。</td></tr>`;
  $('res').innerHTML=t;
 }
 document.querySelectorAll('#prm input').forEach(e=>e.addEventListener('input',calc));
@@ -89,8 +90,8 @@ async function del(id){
  if(error)alert(error.message);else load();
 }
 function exportCSV(){
- let c='\uFEFF排名,玩家,本数,已打,P,Sigma,Score\n';
- out.forEach((o,i)=>{c+=`${o.n<7?'-':i+1},${o.player},${o.th},${o.n},${o.P.toFixed(3)},${o.sum.toFixed(3)},${o.score.toFixed(3)}\n`});
+ let c='\uFEFF排名,玩家,本数,繁荣度,已打,Score\n';
+ out.forEach((o,i)=>{c+=`${o.n<7?'-':i+1},${o.player},${o.th},${o.pros??''},${o.n},${o.score.toFixed(3)}\n`});
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download='cwl_scores.csv';a.click();
 }
 </script></body></html>

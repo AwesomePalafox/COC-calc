@@ -6,37 +6,42 @@ body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
 h1{font-size:19px;margin:4px 0 10px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
-input,select{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
+input{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
 button.gray{background:#888}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
-.msg{margin-top:8px;font-size:14px}
-.ok{color:#117a35}.err{color:#c00}
+.msg{margin-top:8px;font-size:14px}.ok{color:#117a35}.err{color:#c00}
 </style><title>部落联赛数据填报</title></head>
-<body><div class="box">
-<div class="card"><h1>部落联赛数据填报</h1>
+<body><div class="box"><div class="card"><h1>部落联赛数据填报</h1>
 <label>赛季(如 2026-12)</label><input id="season" style="width:140px">
 <label>游戏昵称</label><input id="player" style="width:200px" maxlength="30">
 <label>自己大本等级</label><input id="th" type="number" min="1" max="20" style="width:100px">
-<p style="font-size:12px;color:#666">每场进攻打完后填写。没打的留空即可。重复提交以最新一次为准。</p>
-<table id="tb"><tr><th>场次</th><th>对手本数</th><th>星数(0-3)</th><th>摧毁率%</th></tr></table>
-<p><button onclick="submitData()">提交</button></p>
-<div id="msg" class="msg"></div>
+<label>个人赛季末繁荣度(赛季结束后再填,平时可留空)</label><input id="prosperity" type="number" min="0" step="any" style="width:160px">
+<p style="font-size:12px;color:#666">每场进攻后填写。「奖励黑油」取千位:奖励 14500 黑油就填 14.5(填 14 也可以)。没打的留空。同一赛季、同一昵称重复提交以最新一次为准,已填内容会自动保存在本机,下次打开继续填。</p>
+<table id="tb"><tr><th>场次</th><th>奖励黑油(千)</th><th>星数(0-3)</th><th>摧毁率%</th></tr></table>
+<p><button onclick="submitData()">提交</button></p><div id="msg" class="msg"></div>
 </div></div>
 <script>
 const SUPABASE_URL='https://tywmskhvvkvbbhiokwrm.supabase.co';
 const SUPABASE_KEY='sb_publishable_PMsOo2rjJ57bYDMlU8RKHA_7-Loh_X6';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const $=id=>document.getElementById(id);
-const d=new Date();
-$('season').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
-$('player').value=localStorage.getItem('cwl_player')||'';
-$('th').value=localStorage.getItem('cwl_th')||'';
+const dt=new Date();
+$('season').value=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
 let h='';
-for(let j=0;j<7;j++)h+=`<tr><td>${j+1}</td><td><input type="number" min="1" max="20" id="o${j}" style="width:70px"></td><td><input type="number" min="0" max="3" id="s${j}" style="width:70px"></td><td><input type="number" min="0" max="100" id="d${j}" style="width:80px"></td></tr>`;
+for(let j=0;j<7;j++)h+=`<tr><td>${j+1}</td><td><input type="number" min="0" step="any" id="o${j}" style="width:90px" placeholder="如14.5"></td><td><input type="number" min="0" max="3" id="s${j}" style="width:70px"></td><td><input type="number" min="0" max="100" id="d${j}" style="width:80px"></td></tr>`;
 $('tb').insertAdjacentHTML('beforeend',h);
+const FIELDS=['player','th','prosperity'];
+for(let j=0;j<7;j++)FIELDS.push('o'+j,'s'+j,'d'+j);
+try{
+ const dr=JSON.parse(localStorage.getItem('cwl_draft')||'{}');
+ if(dr.season===$('season').value)FIELDS.forEach(f=>{if(dr[f]!==undefined)$(f).value=dr[f]});
+ else{$('player').value=dr.player||'';$('th').value=dr.th||''}
+}catch(e){}
+function saveDraft(){const o={season:$('season').value};FIELDS.forEach(k=>o[k]=$(k).value);localStorage.setItem('cwl_draft',JSON.stringify(o))}
+FIELDS.concat('season').forEach(f=>$(f).addEventListener('input',saveDraft));
 async function submitData(){
  const m=$('msg');m.className='msg';m.textContent='';
  const season=$('season').value.trim(),player=$('player').value.trim(),th=parseInt($('th').value);
@@ -45,12 +50,14 @@ async function submitData(){
  for(let j=0;j<7;j++){
   const o=$('o'+j).value,s=$('s'+j).value,dd=$('d'+j).value;
   if(o===''&&s===''&&dd===''){attacks.push(null);continue}
-  if(o===''||s===''){m.className='msg err';m.textContent='第'+(j+1)+'场需同时填写对手本数和星数';return}
+  if(o===''||s===''){m.className='msg err';m.textContent='第'+(j+1)+'场需同时填写奖励黑油和星数';return}
   attacks.push({o:+o,s:+s,d:dd===''?0:+dd});
  }
- const {error}=await sb.from('submissions').insert({season,player,th,attacks});
+ const pv=$('prosperity').value;
+ const prosperity=pv===''?null:parseFloat(pv);
+ const {error}=await sb.from('submissions').insert({season,player,th,prosperity,attacks});
  if(error){m.className='msg err';m.textContent='提交失败:'+error.message;return}
- localStorage.setItem('cwl_player',player);localStorage.setItem('cwl_th',th);
- m.className='msg ok';m.textContent='提交成功!之后有新进攻可再次提交,以最新一次为准。';
+ saveDraft();
+ m.className='msg ok';m.textContent='提交成功!之后有新进攻或要补填繁荣度,可再次提交,以最新一次为准。';
 }
 </script></body></html>
