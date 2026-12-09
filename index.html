@@ -35,7 +35,7 @@ tr.me td{background:#fff8d6}
 
 <div class="card" style="border:2px solid #dfe6f5">
 <h2>贡献分排名(只读,实时)</h2>
-<div style="font-size:12px;color:#666;margin-bottom:8px">赛季:<b id="vseason"></b> · <span id="vinfo"></span> · <a href="#" onclick="loadCloud();return false">立即刷新</a></div>
+<div style="font-size:12px;color:#666;margin-bottom:8px">赛季:<b id="vseason"></b> · <span id="vinfo"></span> · <a href="#" onclick="loadParams().then(loadCloud);return false">立即刷新</a></div>
 <div style="overflow:auto"><table id="rank"></table></div>
 <p id="rnote" style="font-size:12px;color:#666;margin:8px 0 0"></p>
 </div>
@@ -60,7 +60,7 @@ u = ln( O / Ō ) − λ · ln( B / B̄ ) &nbsp;&nbsp;(O 为本场黑油,B 为自
 W = clip( e<sup>α·u</sup> , 0.5 , 2 ) &nbsp;&nbsp; E = clip( E<sub>0</sub> − γ · u , 0.5 , 2.8 )<br>
 Score = 1[n = 7] · Σ<sub>i=1..7</sub> [ W<sub>i</sub> · R<sub>i</sub> + k · ( R<sub>i</sub> − E<sub>i</sub> ) ]
 </div>
-<p style="font-size:12px;color:#666;margin:8px 0 0">参数:α = 0.8,λ = 0.5,E<sub>0</sub> = 2.4,γ = 1.2,k = 0.5。n 为实际打满的场数,1[n=7] 表示只有打满 7 场才计分。</p>
+<p style="font-size:12px;color:#666;margin:8px 0 0"><span id="prmText">参数:α = 0.8,λ = 0.5,E<sub>0</sub> = 2.4,γ = 1.2,k = 0.5。</span>n 为实际打满的场数,1[n=7] 表示只有打满 7 场才计分。</p>
 </div>
 </div>
 <script>
@@ -73,7 +73,14 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
 function bindStars(sid,did){for(let j=0;j<7;j++){$(sid+j).addEventListener('input',()=>{if($(sid+j).value==='3')$(did+j).value='100'})}}
 
-const PRM={alpha:0.8,lam:0.5,E0:2.4,gamma:1.2,k:0.5};
+const PRM={alpha:0.8,lam:0.5,E0:2.4,gamma:1.2,k:0.5,Obar:null,Bbar:null};
+async function loadParams(){
+ const {data,error}=await sb.from('settings').select('params').eq('id',1).maybeSingle();
+ if(!error&&data&&data.params){for(const k in PRM){const v=data.params[k];if(v!==undefined&&(v===null||!isNaN(+v)))PRM[k]=v===null?null:+v}}
+ if(['alpha','lam','E0','gamma','k'].some(k=>PRM[k]===null))Object.assign(PRM,{alpha:0.8,lam:0.5,E0:2.4,gamma:1.2,k:0.5});
+ const f=x=>+x.toFixed(4);
+ $('prmText').innerHTML=`参数(首领当前发布):α = ${f(PRM.alpha)},λ = ${f(PRM.lam)},E<sub>0</sub> = ${f(PRM.E0)},γ = ${f(PRM.gamma)},k = ${f(PRM.k)}`+(PRM.Obar>0?`,Ō 固定为 ${f(PRM.Obar)}`:'')+(PRM.Bbar>0?`,B̄ 固定为 ${f(PRM.Bbar)}`:'')+'。';
+}
 let h='';
 for(let j=0;j<7;j++)h+=`<tr><td>${j+1}</td><td><input type="number" min="0" step="any" id="o${j}" style="width:90px" placeholder="如14.5"></td><td><input type="number" min="0" max="3" id="s${j}" style="width:70px"></td><td><input type="number" min="0" max="100" id="d${j}" style="width:80px"></td></tr>`;
 $('tb').insertAdjacentHTML('beforeend',h);
@@ -110,9 +117,9 @@ $('season').addEventListener('change',()=>{localStorage.setItem('cwl_last_season
 function rankRows(rows){
  const A=7;
  const ov=[];rows.forEach(r=>(r.attacks||[]).forEach(x=>{if(x&&x.o>0)ov.push(x.o)}));
- const Obar=ov.length?ov.reduce((s,x)=>s+x,0)/ov.length:1;
+ const Obar=PRM.Obar>0?PRM.Obar:(ov.length?ov.reduce((s,x)=>s+x,0)/ov.length:1);
  const bv=rows.filter(r=>r.prosperity>0).map(r=>+r.prosperity);
- const Bbar=bv.length?bv.reduce((s,x)=>s+x,0)/bv.length:1;
+ const Bbar=PRM.Bbar>0?PRM.Bbar:(bv.length?bv.reduce((s,x)=>s+x,0)/bv.length:1);
  let noPros=0;
  const out=rows.map(r=>{
   let n=0,sum=0;const det=[];
@@ -169,8 +176,8 @@ async function loadCloud(){
  $('vinfo').textContent=`共 ${rows.length} 人 · 更新于 ${new Date().toLocaleTimeString()}`;
 }
 let tm;$('player').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)});
-(async()=>{await loadSeasons();restoreDraft();loadCloud();
- setInterval(async()=>{if(document.hidden)return;const ch=await loadSeasons();if(ch)restoreDraft();loadCloud()},30000)})();
+(async()=>{await Promise.all([loadSeasons(),loadParams()]);restoreDraft();loadCloud();
+ setInterval(async()=>{if(document.hidden)return;const [ch]=await Promise.all([loadSeasons(),loadParams()]);if(ch)restoreDraft();loadCloud()},30000)})();
 
 async function submitData(){
  const m=$('msg');m.className='msg';m.textContent='';
