@@ -2,17 +2,21 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:#f4f5f7;color:#222}
-.box{max-width:720px;margin:0 auto;padding:14px}
+.box{max-width:900px;margin:0 auto;padding:14px}
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
 h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:0 0 8px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
 input{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
 button.gray{background:#888}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
 .msg{margin-top:8px;font-size:14px}.ok{color:#117a35}.err{color:#c00}
+tr.me td{background:#fff8d6}
+.formula{font-family:Cambria,"Times New Roman",serif;font-size:15px;background:#fafafa;border-radius:6px;padding:8px 12px;line-height:1.9}
 </style><title>首领后台</title></head>
 <body><div class="box" style="max-width:1100px">
 <div class="card" id="loginBox"><h1>首领登录</h1>
@@ -22,47 +26,50 @@ th{background:#eef}
 
 <div id="app" style="display:none">
 <div class="card"><h2>首领录入(可代任何人录入或修正)</h2>
-<div style="overflow:auto"><table id="entry" style="min-width:1150px"></table></div>
-<p><button onclick="addEntry()">录入到当前赛季</button><button class="gray" onclick="clearEntry()">清空此行</button></p>
-<div id="emsg" class="msg"></div>
-<p style="font-size:12px;color:#666;margin:4px 0 0">同一赛季、同一玩家以最新录入为准,所以修正只需重新录入一次。下方排名表点「载入」可把该玩家现有数据填进此行再修改。</p></div>
+<label>玩家昵称</label><input id="e_player" style="width:200px" maxlength="30">
+<label>大本等级</label><input id="e_th" type="number" min="1" max="20" style="width:100px">
+<label>赛季末繁荣度</label><input id="e_pros" type="number" min="0" step="any" style="width:160px">
+<p style="font-size:12px;color:#666">赛季取自下方排名区的赛季框。奖励黑油取千位(14500 填 14.5)。没打的留空。星数填 3 时,摧毁率自动变为 100。同一赛季、同一玩家以最新录入为准,修正只需重新录入一次;排名表点「载入」可把该玩家现有数据填进这里再修改。</p>
+<table id="entry" style="max-width:520px"><tr><th>场次</th><th>黑油(千)</th><th>星数(0-3)</th><th>摧毁率%</th></tr></table>
+<p><button onclick="addEntry()">录入到当前赛季</button><button class="gray" onclick="clearEntry()">清空</button></p>
+<div id="emsg" class="msg"></div></div>
 
 <div class="card"><h2>排名</h2>
 赛季:<input id="season" style="width:110px">
 <button onclick="load()">加载</button><button class="gray" onclick="logout()">退出</button><button class="gray" onclick="exportCSV()">导出CSV</button>
 <div id="prm" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"></div>
 <div id="info" class="msg"></div>
-<div style="overflow:auto;margin-top:8px"><table id="res"></table></div></div>
+<div style="overflow:auto;margin-top:8px"><table id="res"></table></div>
+<p style="font-size:12px;color:#666;margin:8px 0 0">星数为 3 的进攻,摧毁率一律按 100% 计算。</p></div>
 </div></div>
 <script>
 const SUPABASE_URL='https://tywmskhvvkvbbhiokwrm.supabase.co';
 const SUPABASE_KEY='sb_publishable_PMsOo2rjJ57bYDMlU8RKHA_7-Loh_X6';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
+function bindStars(sid,did){for(let j=0;j<7;j++){$(sid+j).addEventListener('input',()=>{if($(sid+j).value==='3')$(did+j).value='100'})}}
+
 const P0=[['alpha','α',0.8],['lam','λ',0.5],['E0','E₀',2.4],['gamma','γ',1.2],['k','k',0.5],['Obar','Ō黑油均值(空=自动)',''],['Bbar','B̄繁荣度均值(空=自动)','']];
 P0.forEach(p=>$('prm').insertAdjacentHTML('beforeend',`<label style="margin:0">${p[1]}<br><input id="${p[0]}" type="number" step="0.01" value="${p[2]}" style="width:90px;padding:4px"></label>`));
 const dt=new Date();$('season').value=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
 const num=id=>{const v=$(id).value;return v===''?null:parseFloat(v)};
-const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
 let rows=[],out=[];
 
-(function buildEntry(){
- let h1='<tr><th rowspan="2">玩家</th><th rowspan="2">本数</th><th rowspan="2">繁荣度</th>';
- let h2='<tr>';
- for(let j=0;j<7;j++){h1+=`<th colspan="3">第${j+1}场</th>`;h2+='<th>黑油(千)</th><th>星</th><th>%</th>'}
- h1+='</tr>';h2+='</tr>';
- let r='<tr><td><input id="e_player" style="width:110px;padding:4px" maxlength="30"></td><td><input id="e_th" type="number" min="1" max="20" style="width:50px;padding:4px"></td><td><input id="e_pros" type="number" min="0" step="any" style="width:80px;padding:4px"></td>';
- for(let j=0;j<7;j++)r+=`<td><input id="e_o${j}" type="number" min="0" step="any" style="width:62px;padding:4px"></td><td><input id="e_s${j}" type="number" min="0" max="3" style="width:38px;padding:4px"></td><td><input id="e_d${j}" type="number" min="0" max="100" style="width:50px;padding:4px"></td>`;
- r+='</tr>';
- $('entry').innerHTML=h1+h2+r;
+(function(){
+ let h='';
+ for(let j=0;j<7;j++)h+=`<tr><td>${j+1}</td><td><input type="number" min="0" step="any" id="e_o${j}" style="width:90px" placeholder="如14.5"></td><td><input type="number" min="0" max="3" id="e_s${j}" style="width:70px"></td><td><input type="number" min="0" max="100" id="e_d${j}" style="width:80px"></td></tr>`;
+ $('entry').insertAdjacentHTML('beforeend',h);
+ bindStars('e_s','e_d');
 })();
-function clearEntry(){document.querySelectorAll('#entry input').forEach(e=>e.value='');$('emsg').textContent=''}
+function clearEntry(){document.querySelectorAll('#app .card:first-of-type input').forEach(e=>e.value='');$('emsg').textContent=''}
 function fillEntry(id){
  const r=rows.find(x=>x.id===id);if(!r)return;
  clearEntry();
  $('e_player').value=r.player;$('e_th').value=r.th;$('e_pros').value=r.prosperity==null?'':r.prosperity;
- (r.attacks||[]).forEach((a,j)=>{if(a){$('e_o'+j).value=a.o;$('e_s'+j).value=a.s;$('e_d'+j).value=a.d}});
+ (r.attacks||[]).forEach((a,j)=>{if(a){$('e_o'+j).value=a.o;$('e_s'+j).value=a.s;$('e_d'+j).value=a.s===3?100:a.d}});
  window.scrollTo({top:0,behavior:'smooth'});
 }
 async function addEntry(){
@@ -74,13 +81,13 @@ async function addEntry(){
   const o=$('e_o'+j).value,s=$('e_s'+j).value,dd=$('e_d'+j).value;
   if(o===''&&s===''&&dd===''){attacks.push(null);continue}
   if(o===''||s===''){m.className='msg err';m.textContent='第'+(j+1)+'场需同时填写黑油和星数';return}
-  attacks.push({o:+o,s:+s,d:dd===''?0:+dd});
+  attacks.push({o:+o,s:+s,d:(+s===3)?100:(dd===''?0:+dd)});
  }
  const pv=$('e_pros').value;
  const {error}=await sb.from('submissions').insert({season,player,th,prosperity:pv===''?null:parseFloat(pv),attacks});
  if(error){m.className='msg err';m.textContent='录入失败:'+error.message;return}
  m.className='msg ok';m.textContent='已录入 '+player+'('+season+')。';
- clearEntry();load();
+ clearEntry();$('emsg').className='msg ok';$('emsg').textContent='已录入 '+player+'('+season+')。';load();
 }
 
 async function login(){
@@ -113,18 +120,20 @@ function calc(){
   (r.attacks||[]).slice(0,A).forEach(a=>{
    if(!a||!(a.o>0)){det.push('—');return}
    n++;
-   const R=a.s+0.5*a.d/100;
+   const dd=a.s===3?100:a.d;
+   const R=a.s+0.5*dd/100;
    const u=Math.log(a.o/Obar)-prm.lam*lnB;
    const W=clip(Math.exp(prm.alpha*u),0.5,2.0);
    const E=clip(prm.E0-prm.gamma*u,0.5,2.8);
    const C=W*R+prm.k*(R-E);sum+=C;det.push(C.toFixed(2));
   });
   while(det.length<A)det.push('—');
-  return {player:r.player,th:r.th,pros:r.prosperity,n,score:n===A?sum:0,det,id:r.id};
- }).sort((a,b)=>b.score-a.score);
+  return {player:r.player,th:r.th,pros:r.prosperity,n,partial:sum,score:n===A?sum:0,det,id:r.id};
+ }).sort((a,b)=>(b.n===A)-(a.n===A)||b.score-a.score||b.partial-a.partial);
  let t='<tr><th>排名</th><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th><th>Score</th><th>各次贡献</th><th></th></tr>';
- out.forEach((o,i)=>{const v=o.n<A;
-  t+=`<tr><td>${v?'-':i+1}</td><td>${esc(o.player)}</td><td>${o.th}</td><td>${o.pros>0?o.pros:'<span style="color:#c00">未填</span>'}</td><td style="${v?'color:#c00;font-weight:bold':''}">${o.n}/${A}${v?'(否决)':''}</td><td><b>${o.score.toFixed(2)}</b></td><td>${o.det.join(' | ')}</td><td style="white-space:nowrap"><button class="gray" style="padding:2px 8px;font-size:12px" onclick="fillEntry('${o.id}')">载入</button><button class="gray" style="padding:2px 8px;font-size:12px" onclick="del('${o.id}')">删除</button></td></tr>`});
+ let rk=0;
+ out.forEach(o=>{const full=o.n===A;if(full)rk++;
+  t+=`<tr><td>${full?rk:'-'}</td><td>${esc(o.player)}</td><td>${o.th}</td><td>${o.pros>0?o.pros:'<span style="color:#c00">未填</span>'}</td><td style="${full?'':'color:#c00;font-weight:bold'}">${o.n}/${A}${full?'':'(否决)'}</td><td><b>${o.score.toFixed(2)}</b></td><td>${o.det.join(' | ')}</td><td style="white-space:nowrap"><button class="gray" style="padding:2px 8px;font-size:12px" onclick="fillEntry('${o.id}')">载入</button><button class="gray" style="padding:2px 8px;font-size:12px" onclick="del('${o.id}')">删除</button></td></tr>`});
  t+=`<tr><td colspan="8" style="text-align:left">Ō = ${Obar.toFixed(2)}(千黑油),B̄ = ${Bbar.toFixed(2)}。未填繁荣度的 ${noPros} 人按联盟均值处理。</td></tr>`;
  $('res').innerHTML=t;
 }
@@ -135,8 +144,8 @@ async function del(id){
  if(error)alert(error.message);else load();
 }
 function exportCSV(){
- let c='\uFEFF排名,玩家,本数,繁荣度,已打,Score\n';
- out.forEach((o,i)=>{c+=`${o.n<7?'-':i+1},${o.player},${o.th},${o.pros??''},${o.n},${o.score.toFixed(3)}\n`});
+ let c='\uFEFF排名,玩家,本数,繁荣度,已打,Score\n';let rk=0;
+ out.forEach(o=>{const f=o.n===7;if(f)rk++;c+=`${f?rk:'-'},${o.player},${o.th},${o.pros??''},${o.n},${o.score.toFixed(3)}\n`});
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download='cwl_scores.csv';a.click();
 }
 </script></body></html>

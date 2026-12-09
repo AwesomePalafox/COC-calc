@@ -7,19 +7,23 @@ body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:
 h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:0 0 8px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
 input{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
+button.gray{background:#888}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
 .msg{margin-top:8px;font-size:14px}.ok{color:#117a35}.err{color:#c00}
 tr.me td{background:#fff8d6}
+.formula{font-family:Cambria,"Times New Roman",serif;font-size:15px;background:#fafafa;border-radius:6px;padding:8px 12px;line-height:1.9}
 </style><title>部落联赛数据填报</title></head>
 <body><div class="box"><div class="card"><h1>部落联赛数据填报</h1>
 <label>赛季(如 2026-12)</label><input id="season" style="width:140px">
 <label>游戏昵称</label><input id="player" style="width:200px" maxlength="30">
 <label>自己大本等级</label><input id="th" type="number" min="1" max="20" style="width:100px">
 <label>个人赛季末繁荣度(赛季结束后再填,平时可留空)</label><input id="prosperity" type="number" min="0" step="any" style="width:160px">
-<p style="font-size:12px;color:#666">每场进攻后填写。「奖励黑油」取千位:奖励 14500 黑油就填 14.5(填 14 也可以)。没打的留空。同一赛季、同一昵称重复提交以最新一次为准,输入内容会自动保存在本机。</p>
+<p style="font-size:12px;color:#666">每场进攻后填写。「奖励黑油」取千位:奖励 14500 黑油就填 14.5(填 14 也可以)。没打的留空。星数填 3 时,摧毁率自动变为 100。同一赛季、同一昵称重复提交以最新一次为准,输入内容会自动保存在本机。</p>
 <table id="tb" style="max-width:520px"><tr><th>场次</th><th>奖励黑油(千)</th><th>星数(0-3)</th><th>摧毁率%</th></tr></table>
 <p><button onclick="submitData()">提交</button></p><div id="msg" class="msg"></div>
 </div>
@@ -36,20 +40,43 @@ tr.me td{background:#fff8d6}
 <div class="card" style="border:2px solid #dfe6f5">
 <h2>云端已录入的原始数据(只读)</h2>
 <div style="overflow:auto"><table id="view"></table></div>
-</div></div>
+</div>
+
+<div class="card">
+<h2>算法说明</h2>
+<p style="font-size:14px;line-height:1.7;margin:0 0 8px"><b>一句话:</b>打得越好、对手越强、自己越弱,得分越高;7 场里漏打任何一场,总分记 0,不参与排名。</p>
+<ul style="font-size:14px;line-height:1.7;margin:0 0 10px;padding-left:20px">
+<li><b>战绩</b>:星数为主,摧毁率只用来区分同星数的好坏。星数为 3 时,摧毁率一律按 100% 计算。</li>
+<li><b>对手强度</b>:用每场奖励的黑油衡量,黑油越多代表对手越强,这一场的分数乘的倍数越大。</li>
+<li><b>自身实力</b>:用赛季末繁荣度衡量,自己建设得越好,预期越高,同样战绩得分越少。</li>
+<li><b>超预期奖励</b>:拿到的比「像你这样的人打这样的对手」的预期好就加分,差就扣分。</li>
+</ul>
+<div class="formula">
+R = s + 0.5 · d / 100 &nbsp;&nbsp;(s 为星数,d 为摧毁率%;s = 3 时 d = 100)<br>
+u = ln( O / Ō ) − λ · ln( B / B̄ ) &nbsp;&nbsp;(O 为本场黑油,B 为自己繁荣度,Ō、B̄ 为联盟均值)<br>
+W = clip( e<sup>α·u</sup> , 0.5 , 2 ) &nbsp;&nbsp; E = clip( E<sub>0</sub> − γ · u , 0.5 , 2.8 )<br>
+Score = 1[n = 7] · Σ<sub>i=1..7</sub> [ W<sub>i</sub> · R<sub>i</sub> + k · ( R<sub>i</sub> − E<sub>i</sub> ) ]
+</div>
+<p style="font-size:12px;color:#666;margin:8px 0 0">参数:α = 0.8,λ = 0.5,E<sub>0</sub> = 2.4,γ = 1.2,k = 0.5。n 为实际打满的场数,1[n=7] 表示只有打满 7 场才计分。</p>
+</div>
+</div>
 <script>
 const SUPABASE_URL='https://tywmskhvvkvbbhiokwrm.supabase.co';
 const SUPABASE_KEY='sb_publishable_PMsOo2rjJ57bYDMlU8RKHA_7-Loh_X6';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const PRM={alpha:0.8,lam:0.5,E0:2.4,gamma:1.2,k:0.5};
 const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
+function bindStars(sid,did){for(let j=0;j<7;j++){$(sid+j).addEventListener('input',()=>{if($(sid+j).value==='3')$(did+j).value='100'})}}
+
+const PRM={alpha:0.8,lam:0.5,E0:2.4,gamma:1.2,k:0.5};
 const dt=new Date();
 $('season').value=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0');
 let h='';
 for(let j=0;j<7;j++)h+=`<tr><td>${j+1}</td><td><input type="number" min="0" step="any" id="o${j}" style="width:90px" placeholder="如14.5"></td><td><input type="number" min="0" max="3" id="s${j}" style="width:70px"></td><td><input type="number" min="0" max="100" id="d${j}" style="width:80px"></td></tr>`;
 $('tb').insertAdjacentHTML('beforeend',h);
+bindStars('s','d');
 const FIELDS=['player','th','prosperity'];
 for(let j=0;j<7;j++)FIELDS.push('o'+j,'s'+j,'d'+j);
 try{
@@ -74,7 +101,8 @@ function rankRows(rows){
   (r.attacks||[]).slice(0,A).forEach(a=>{
    if(!a||!(a.o>0)){det.push('—');return}
    n++;
-   const R=a.s+0.5*a.d/100;
+   const dd=a.s===3?100:a.d;
+   const R=a.s+0.5*dd/100;
    const u=Math.log(a.o/Obar)-PRM.lam*lnB;
    const W=clip(Math.exp(PRM.alpha*u),0.5,2.0);
    const E=clip(PRM.E0-PRM.gamma*u,0.5,2.8);
@@ -95,7 +123,6 @@ async function loadCloud(){
  const seen=new Set(),rows=[];
  data.forEach(r=>{if(!seen.has(r.player)){seen.add(r.player);rows.push(r)}});
  const me=$('player').value.trim();
-
  const {out,Obar,Bbar,noPros}=rankRows(rows);
  let t='<tr><th>排名</th><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th><th>Score</th><th>各场贡献</th></tr>';
  let rk=0;
@@ -105,8 +132,7 @@ async function loadCloud(){
  });
  if(!out.length)t+='<tr><td colspan="7" style="color:#888">该赛季暂无数据</td></tr>';
  $('rank').innerHTML=t;
- $('rnote').textContent=`计算基准:黑油均值 Ō=${Obar.toFixed(2)}(千),繁荣度均值 B̄=${Bbar.toFixed(2)};未填繁荣度的 ${noPros} 人按均值处理。7 场未打满者一票否决,不参与排名。分数随新数据实时变化。`;
-
+ $('rnote').textContent=`计算基准:黑油均值 Ō=${Obar.toFixed(2)}(千),繁荣度均值 B̄=${Bbar.toFixed(2)};未填繁荣度的 ${noPros} 人按均值处理。7 场未打满者一票否决。星数为 3 的进攻,摧毁率按 100% 计算。`;
  const sorted=rows.slice().sort((a,b)=>a.player.localeCompare(b.player,'zh'));
  let v='<tr><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th>';
  for(let j=1;j<=7;j++)v+=`<th>第${j}场<br>黑油/星/%</th>`;
@@ -114,7 +140,7 @@ async function loadCloud(){
  sorted.forEach(r=>{
   const at=r.attacks||[];const n=at.filter(a=>a).length;
   v+=`<tr class="${r.player===me?'me':''}"><td>${esc(r.player)}</td><td>${r.th}</td><td>${r.prosperity==null?'—':esc(r.prosperity)}</td><td>${n}/7</td>`;
-  for(let j=0;j<7;j++){const a=at[j];v+=a?`<td>${esc(a.o)}/${esc(a.s)}/${esc(a.d)}</td>`:'<td style="color:#bbb">—</td>'}
+  for(let j=0;j<7;j++){const a=at[j];v+=a?`<td>${esc(a.o)}/${esc(a.s)}/${esc(a.s===3?100:a.d)}</td>`:'<td style="color:#bbb">—</td>'}
   v+=`<td style="white-space:nowrap">${new Date(r.created_at).toLocaleString()}</td></tr>`;
  });
  if(!sorted.length)v+='<tr><td colspan="12" style="color:#888">该赛季暂无数据</td></tr>';
@@ -134,14 +160,14 @@ async function submitData(){
   const o=$('o'+j).value,s=$('s'+j).value,dd=$('d'+j).value;
   if(o===''&&s===''&&dd===''){attacks.push(null);continue}
   if(o===''||s===''){m.className='msg err';m.textContent='第'+(j+1)+'场需同时填写奖励黑油和星数';return}
-  attacks.push({o:+o,s:+s,d:dd===''?0:+dd});
+  attacks.push({o:+o,s:+s,d:(+s===3)?100:(dd===''?0:+dd)});
  }
  const pv=$('prosperity').value;
  const prosperity=pv===''?null:parseFloat(pv);
  const {error}=await sb.from('submissions').insert({season,player,th,prosperity,attacks});
  if(error){m.className='msg err';m.textContent='提交失败:'+error.message;return}
  saveDraft();
- m.className='msg ok';m.textContent='提交成功!下方排名和数据已刷新。';
+ m.className='msg ok';m.textContent='提交成功!上方排名和数据已刷新。';
  loadCloud();
 }
 </script></body></html>
