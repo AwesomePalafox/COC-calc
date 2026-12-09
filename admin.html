@@ -1,0 +1,96 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:#f4f5f7;color:#222}
+.box{max-width:720px;margin:0 auto;padding:14px}
+.card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
+h1{font-size:19px;margin:4px 0 10px}
+label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
+input,select{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;box-sizing:border-box}
+button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
+button.gray{background:#888}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border:1px solid #ddd;padding:4px;text-align:center}
+th{background:#eef}
+.msg{margin-top:8px;font-size:14px}
+.ok{color:#117a35}.err{color:#c00}
+</style><title>首领后台</title></head>
+<body><div class="box" style="max-width:1000px">
+<div class="card" id="loginBox"><h1>首领登录</h1>
+<label>邮箱</label><input id="email" type="email" style="width:240px">
+<label>密码</label><input id="pw" type="password" style="width:240px">
+<p><button onclick="login()">登录</button></p><div id="lmsg" class="msg err"></div></div>
+
+<div id="app" style="display:none">
+<div class="card"><h1>后台</h1>
+赛季:<input id="season" style="width:110px">
+<button onclick="load()">加载</button><button class="gray" onclick="logout()">退出</button>
+<button class="gray" onclick="exportCSV()">导出CSV</button>
+<div id="prm" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"></div>
+<div id="info" class="msg"></div></div>
+<div class="card" style="overflow:auto"><table id="res"></table></div>
+</div></div>
+<script>
+const SUPABASE_URL='https://tywmskhvvkvbbhiokwrm.supabase.co';
+const SUPABASE_KEY='sb_publishable_PMsOo2rjJ57bYDMlU8RKHA_7-Loh_X6';
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);
+const P0=[['aHigh','α高',0.35],['aLow','α低',0.25],['E0','E₀',2.4],['gamma','γ',0.45],['k','k',0.5],['beta','β',0.1],['tbar','T̄(空=自动)','']];
+P0.forEach(p=>$('prm').insertAdjacentHTML('beforeend',`<label style="margin:0">${p[1]}<br><input id="${p[0]}" type="number" step="0.01" value="${p[2]}" style="width:80px;padding:4px"></label>`));
+const d=new Date();$('season').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+const num=id=>{const v=$(id).value;return v===''?null:parseFloat(v)};
+const clip=(x,a,b)=>Math.min(b,Math.max(a,x));
+let rows=[],out=[];
+
+async function login(){
+ const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('pw').value});
+ if(error){$('lmsg').textContent='登录失败:'+error.message;return}
+ showApp();
+}
+async function logout(){await sb.auth.signOut();location.reload()}
+async function showApp(){$('loginBox').style.display='none';$('app').style.display='block';load()}
+sb.auth.getSession().then(({data})=>{if(data.session)showApp()});
+
+async function load(){
+ const {data,error}=await sb.from('submissions').select('*').eq('season',$('season').value.trim()).order('created_at',{ascending:false});
+ if(error){$('info').className='msg err';$('info').textContent='读取失败:'+error.message;return}
+ const seen=new Set();rows=[];
+ data.forEach(r=>{if(!seen.has(r.player)){seen.add(r.player);rows.push(r)}});
+ $('info').className='msg';$('info').textContent=`共 ${data.length} 条提交,按玩家去重后 ${rows.length} 人(取最新一条)。`;
+ calc();
+}
+function calc(){
+ const A=7,prm={};P0.forEach(p=>prm[p[0]]=num(p[0]));
+ let tbar=prm.tbar;
+ if(tbar===null)tbar=rows.length?rows.reduce((a,r)=>a+r.th,0)/rows.length:0;
+ out=rows.map(r=>{
+  let n=0,sum=0;const det=[];
+  (r.attacks||[]).slice(0,A).forEach(a=>{
+   if(!a){det.push('—');return}
+   n++;
+   const R=a.s+0.5*a.d/100,D=a.o-r.th,al=D>=0?prm.aHigh:prm.aLow;
+   const W=clip(1+al*D,0.3,2.0),E=clip(prm.E0-prm.gamma*D,0.5,2.8);
+   const C=W*R+prm.k*(R-E);sum+=C;det.push(C.toFixed(2));
+  });
+  while(det.length<A)det.push('—');
+  const P=clip(1+prm.beta*(r.th-tbar),0.8,1.3);
+  return {player:r.player,th:r.th,n,P,sum,score:n===A?P*sum:0,det,id:r.id};
+ }).sort((a,b)=>b.score-a.score);
+ let t='<tr><th>排名</th><th>玩家</th><th>本数</th><th>已打</th><th>P</th><th>Σ</th><th>Score</th><th>各次贡献</th><th></th></tr>';
+ out.forEach((o,i)=>{const v=o.n<A;
+  t+=`<tr><td>${v?'-':i+1}</td><td>${o.player}</td><td>${o.th}</td><td style="${v?'color:#c00;font-weight:bold':''}">${o.n}/${A}${v?'(否决)':''}</td><td>${o.P.toFixed(2)}</td><td>${o.sum.toFixed(2)}</td><td><b>${o.score.toFixed(2)}</b></td><td>${o.det.join(' | ')}</td><td><button class="gray" style="padding:2px 8px;font-size:12px" onclick="del('${o.id}')">删除</button></td></tr>`});
+ t+=`<tr><td colspan="9" style="text-align:left">T̄ = ${tbar.toFixed(2)}</td></tr>`;
+ $('res').innerHTML=t;
+}
+document.querySelectorAll('#prm input').forEach(e=>e.addEventListener('input',calc));
+async function del(id){
+ if(!confirm('删除该玩家这条提交?'))return;
+ const {error}=await sb.from('submissions').delete().eq('id',id);
+ if(error)alert(error.message);else load();
+}
+function exportCSV(){
+ let c='\uFEFF排名,玩家,本数,已打,P,Sigma,Score\n';
+ out.forEach((o,i)=>{c+=`${o.n<7?'-':i+1},${o.player},${o.th},${o.n},${o.P.toFixed(3)},${o.sum.toFixed(3)},${o.score.toFixed(3)}\n`});
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download='cwl_scores.csv';a.click();
+}
+</script></body></html>
