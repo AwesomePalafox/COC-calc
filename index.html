@@ -2,7 +2,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:#f4f5f7;color:#222}
-.box{max-width:720px;margin:0 auto;padding:14px}
+.box{max-width:900px;margin:0 auto;padding:14px}
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
 h1{font-size:19px;margin:4px 0 10px}h2{font-size:16px;margin:0 0 8px}
 label{font-size:13px;display:block;margin:6px 0 2px;color:#555}
@@ -13,6 +13,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
 .msg{margin-top:8px;font-size:14px}.ok{color:#117a35}.err{color:#c00}
+tr.me td{background:#fff8d6}
 </style><title>部落联赛数据填报</title></head>
 <body><div class="box"><div class="card"><h1>部落联赛数据填报</h1>
 <label>赛季(如 2026-12)</label><input id="season" style="width:140px">
@@ -20,15 +21,16 @@ th{background:#eef}
 <label>自己大本等级</label><input id="th" type="number" min="1" max="20" style="width:100px">
 <label>个人赛季末繁荣度(赛季结束后再填,平时可留空)</label><input id="prosperity" type="number" min="0" step="any" style="width:160px">
 <p style="font-size:12px;color:#666">每场进攻后填写。「奖励黑油」取千位:奖励 14500 黑油就填 14.5(填 14 也可以)。没打的留空。同一赛季、同一昵称重复提交以最新一次为准,输入内容会自动保存在本机。</p>
-<table id="tb"><tr><th>场次</th><th>奖励黑油(千)</th><th>星数(0-3)</th><th>摧毁率%</th></tr></table>
+<table id="tb" style="max-width:520px"><tr><th>场次</th><th>奖励黑油(千)</th><th>星数(0-3)</th><th>摧毁率%</th></tr></table>
 <p><button onclick="submitData()">提交</button></p><div id="msg" class="msg"></div>
 </div>
 
 <div style="height:48px"></div>
 
 <div class="card" style="border:2px solid #dfe6f5">
-<h2>已提交的数据(只读)</h2>
-<div id="view" style="font-size:14px"></div>
+<h2>云端已录入的数据(只读,实时)</h2>
+<div style="font-size:12px;color:#666;margin-bottom:8px">赛季:<b id="vseason"></b> · <span id="vinfo"></span> · <a href="#" onclick="loadCloud();return false">立即刷新</a></div>
+<div style="overflow:auto"><table id="view"></table></div>
 </div></div>
 <script>
 const SUPABASE_URL='https://tywmskhvvkvbbhiokwrm.supabase.co';
@@ -51,19 +53,33 @@ try{
 function saveDraft(){const o={season:$('season').value};FIELDS.forEach(k=>o[k]=$(k).value);localStorage.setItem('cwl_draft',JSON.stringify(o))}
 FIELDS.concat('season').forEach(f=>$(f).addEventListener('input',saveDraft));
 
-function getStore(){try{return JSON.parse(localStorage.getItem('cwl_submitted')||'{}')}catch(e){return{}}}
-function renderView(){
- const key=$('season').value.trim()+'|'+$('player').value.trim();
- const r=getStore()[key];
- if(!r){$('view').innerHTML='<span style="color:#888">当前赛季和昵称下,还没有在本设备上成功提交过的数据。</span>';return}
- let t=`<p style="margin:0 0 8px">赛季 <b>${esc(r.season)}</b> · 昵称 <b>${esc(r.player)}</b> · 大本 <b>${esc(r.th)}</b> · 赛季末繁荣度 <b>${r.prosperity==null?'未填':esc(r.prosperity)}</b><br><span style="color:#888;font-size:12px">最近提交:${esc(r.time)}</span></p>`;
- t+='<table><tr><th>场次</th><th>奖励黑油(千)</th><th>星数</th><th>摧毁率%</th></tr>';
- r.attacks.forEach((a,i)=>{t+=a?`<tr><td>${i+1}</td><td>${esc(a.o)}</td><td>${esc(a.s)}</td><td>${esc(a.d)}</td></tr>`:`<tr><td>${i+1}</td><td colspan="3" style="color:#aaa">未填</td></tr>`});
- t+='</table>';
+let cloudSeason='';
+async function loadCloud(){
+ const season=$('season').value.trim();cloudSeason=season;
+ $('vseason').textContent=season;
+ const {data,error}=await sb.from('submissions').select('*').eq('season',season).order('created_at',{ascending:false});
+ if(error){$('vinfo').innerHTML='<span class="err">读取失败:'+esc(error.message)+'</span>';return}
+ const seen=new Set(),rows=[];
+ data.forEach(r=>{if(!seen.has(r.player)){seen.add(r.player);rows.push(r)}});
+ rows.sort((a,b)=>a.player.localeCompare(b.player,'zh'));
+ const me=$('player').value.trim();
+ let t='<tr><th>玩家</th><th>本数</th><th>繁荣度</th><th>已打</th>';
+ for(let j=1;j<=7;j++)t+=`<th>第${j}场<br>黑油/星/%</th>`;
+ t+='<th>更新时间</th></tr>';
+ rows.forEach(r=>{
+  const at=(r.attacks||[]);const n=at.filter(a=>a).length;
+  t+=`<tr class="${r.player===me?'me':''}"><td>${esc(r.player)}</td><td>${r.th}</td><td>${r.prosperity==null?'—':esc(r.prosperity)}</td><td>${n}/7</td>`;
+  for(let j=0;j<7;j++){const a=at[j];t+=a?`<td>${esc(a.o)}/${esc(a.s)}/${esc(a.d)}</td>`:'<td style="color:#bbb">—</td>'}
+  t+=`<td style="white-space:nowrap">${new Date(r.created_at).toLocaleString()}</td></tr>`;
+ });
+ if(!rows.length)t+='<tr><td colspan="12" style="color:#888">该赛季暂无数据</td></tr>';
  $('view').innerHTML=t;
+ $('vinfo').textContent=`共 ${rows.length} 人 · 更新于 ${new Date().toLocaleTimeString()}`;
 }
-['season','player'].forEach(f=>$(f).addEventListener('input',renderView));
-renderView();
+let tm;$('season').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)});
+$('player').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)});
+loadCloud();
+setInterval(()=>{if(!document.hidden)loadCloud()},30000);
 
 async function submitData(){
  const m=$('msg');m.className='msg';m.textContent='';
@@ -80,10 +96,8 @@ async function submitData(){
  const prosperity=pv===''?null:parseFloat(pv);
  const {error}=await sb.from('submissions').insert({season,player,th,prosperity,attacks});
  if(error){m.className='msg err';m.textContent='提交失败:'+error.message;return}
- const st=getStore();
- st[season+'|'+player]={season,player,th,prosperity,attacks,time:new Date().toLocaleString()};
- localStorage.setItem('cwl_submitted',JSON.stringify(st));
- saveDraft();renderView();
- m.className='msg ok';m.textContent='提交成功!下方已刷新。之后有新进攻或要补填繁荣度,可再次提交,以最新一次为准。';
+ saveDraft();
+ m.className='msg ok';m.textContent='提交成功!下方云端数据已刷新。之后有新进攻或要补填繁荣度,可再次提交,以最新一次为准。';
+ loadCloud();
 }
 </script></body></html>
