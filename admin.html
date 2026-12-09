@@ -10,16 +10,16 @@ input,select{padding:8px;border:1px solid #ccc;border-radius:6px;font-size:15px;
 input[type=number]{-moz-appearance:textfield;appearance:textfield}
 input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 button{padding:9px 16px;border:0;border-radius:6px;background:#2f6fed;color:#fff;font-size:15px;cursor:pointer;margin-right:6px}
-button.gray{background:#888}
+button.gray{background:#888}button.red{background:#c0392b}
 .tab{background:#e8ecf5;color:#234;margin:0 6px 6px 0;padding:7px 12px;font-size:14px}
 .tab.on{background:#2f6fed;color:#fff}
+.tab.hid{border:1px dashed #888}
 .tab small{display:block;font-size:10px;opacity:.7}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border:1px solid #ddd;padding:4px;text-align:center}
 th{background:#eef}
 .msg{margin-top:8px;font-size:14px}.ok{color:#117a35}.err{color:#c00}
-tr.me td{background:#fff8d6}
-.formula{font-family:Cambria,"Times New Roman",serif;font-size:15px;background:#fafafa;border-radius:6px;padding:8px 12px;line-height:1.9}
+.pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;color:#fff}
 </style><title>首领后台</title></head>
 <body><div class="box" style="max-width:1100px">
 <div class="card" id="loginBox"><h1>首领登录</h1>
@@ -32,8 +32,9 @@ tr.me td{background:#fff8d6}
 <input id="newSeason" placeholder="20xx-xx,如 2027-01" maxlength="7" style="width:190px">
 <button onclick="createSeason()">创建 / 打开赛季</button><button class="gray" onclick="logout()">退出</button>
 <div id="smsg" class="msg"></div>
-<p style="font-size:12px;color:#666;margin:10px 0 6px">最近有数据交互的 12 个赛季(点选即可调用和预览;成员页的下拉菜单只会出现已创建的赛季):</p>
-<div id="tabs"></div></div>
+<p style="font-size:12px;color:#666;margin:10px 0 6px">最近有数据交互的 12 个赛季(点选即可调用和预览;虚线框带 🔒 的是「不公开」赛季,成员看不到):</p>
+<div id="tabs"></div>
+<div id="seasonBar" style="margin-top:8px;padding-top:10px;border-top:1px solid #eee"></div></div>
 
 <div class="card"><h2>首领录入(可代任何人录入或修正)</h2>
 <p style="margin:0 0 6px;font-size:14px">当前赛季:<b id="curLabel" style="color:#2f6fed">未选择</b></p>
@@ -66,7 +67,7 @@ function bindStars(sid,did){for(let j=0;j<7;j++){$(sid+j).addEventListener('inpu
 const P0=[['alpha','α',0.8],['lam','λ',0.5],['E0','E₀',2.4],['gamma','γ',1.2],['k','k',0.5],['Obar','Ō黑油均值(空=自动)',''],['Bbar','B̄繁荣度均值(空=自动)','']];
 P0.forEach(p=>$('prm').insertAdjacentHTML('beforeend',`<label style="margin:0">${p[1]}<br><input id="${p[0]}" type="number" step="0.01" value="${p[2]}" style="width:90px;padding:4px"></label>`));
 const num=id=>{const v=$(id).value;return v===''?null:parseFloat(v)};
-let rows=[],out=[];
+let rows=[],out=[],seasonInfo={};
 const SEASON_RE=/^20\d{2}-(0[1-9]|1[0-2])$/;
 
 (function(){
@@ -78,15 +79,28 @@ const SEASON_RE=/^20\d{2}-(0[1-9]|1[0-2])$/;
 
 async function loadTabs(){
  const [a,b]=await Promise.all([
-  sb.from('seasons').select('name,created_at'),
+  sb.from('seasons').select('name,created_at,visible'),
   sb.from('submissions').select('season,created_at').order('created_at',{ascending:false}).limit(3000)]);
- const last={};
- (a.data||[]).forEach(s=>{last[s.name]=s.created_at});
- (b.data||[]).forEach(s=>{if(!last[s.season]||s.created_at>last[s.season])last[s.season]=s.created_at});
+ const last={};seasonInfo={};
+ (a.data||[]).forEach(s=>{last[s.name]=s.created_at;seasonInfo[s.name]={registered:true,visible:s.visible}});
+ (b.data||[]).forEach(s=>{
+  if(!last[s.season]||s.created_at>last[s.season])last[s.season]=s.created_at;
+  if(!seasonInfo[s.season])seasonInfo[s.season]={registered:false,visible:false};
+ });
  const list=Object.entries(last).sort((x,y)=>y[1].localeCompare(x[1])).slice(0,12);
  const cur=$('season').value;
- $('tabs').innerHTML=list.map(([n,t])=>`<button class="tab ${n===cur?'on':''}" onclick="pickSeason('${esc(n)}')">${esc(n)}<small>${new Date(t).toLocaleDateString()}</small></button>`).join('')||'<span style="color:#888;font-size:13px">还没有赛季,请在上方输入名称创建。</span>';
+ $('tabs').innerHTML=list.map(([n,t])=>{const v=seasonInfo[n].visible;
+  return `<button class="tab ${n===cur?'on':''} ${v?'':'hid'}" onclick="pickSeason('${esc(n)}')">${v?'':'🔒 '}${esc(n)}<small>${new Date(t).toLocaleDateString()}</small></button>`}).join('')||'<span style="color:#888;font-size:13px">还没有赛季,请在上方输入名称创建。</span>';
+ renderBar();
  return list;
+}
+function renderBar(){
+ const n=$('season').value,info=seasonInfo[n];
+ if(!n||!info){$('seasonBar').innerHTML='<span style="color:#888;font-size:13px">未选择赛季</span>';return}
+ const pill=info.visible?'<span class="pill" style="background:#117a35">公开中:成员可见、可提交</span>':'<span class="pill" style="background:#888">不公开:成员看不到</span>';
+ $('seasonBar').innerHTML=`当前赛季 <b>${esc(n)}</b> ${pill}${info.registered?'':' <span style="font-size:12px;color:#c00">(未登记,请点「设为公开」登记)</span>'}<br><div style="margin-top:8px">
+ <button class="gray" onclick="toggleVisible()">${info.visible?'设为不公开':'设为公开'}</button>
+ <button class="red" onclick="deleteSeason()">删除该赛季及其全部数据</button></div>`;
 }
 function pickSeason(n){
  $('season').value=n;$('curLabel').textContent=n;
@@ -98,11 +112,32 @@ async function createSeason(){
  if(!SEASON_RE.test(n)){m.className='msg err';m.textContent='格式应为 20xx-xx,例如 2027-01(月份 01-12)';return}
  const {data}=await sb.from('seasons').select('name').eq('name',n);
  if(!data||!data.length){
-  const {error}=await sb.from('seasons').insert({name:n});
+  const {error}=await sb.from('seasons').insert({name:n,visible:true});
   if(error){m.className='msg err';m.textContent='创建失败:'+error.message;return}
-  m.className='msg ok';m.textContent='已创建赛季 '+n+',成员页的下拉菜单里现在可以选到它。';
+  m.className='msg ok';m.textContent='已创建赛季 '+n+'(公开),成员页的下拉菜单里现在可以选到它。';
  }else{m.className='msg ok';m.textContent='赛季 '+n+' 已存在,已切换。'}
  $('newSeason').value='';pickSeason(n);
+}
+async function toggleVisible(){
+ const n=$('season').value,m=$('smsg');if(!n)return;
+ const cur=seasonInfo[n]&&seasonInfo[n].visible;
+ const {error}=await sb.from('seasons').upsert({name:n,visible:!cur});
+ if(error){m.className='msg err';m.textContent='修改失败:'+error.message;return}
+ m.className='msg ok';m.textContent=cur?('已将 '+n+' 设为不公开,成员下拉菜单里不再出现。'):('已将 '+n+' 设为公开,成员可选择并提交。');
+ loadTabs();
+}
+async function deleteSeason(){
+ const n=$('season').value,m=$('smsg');if(!n)return;
+ const t=prompt('此操作会永久删除赛季 '+n+' 的全部数据,无法恢复。\n如确认,请输入赛季名称:');
+ if(t===null)return;
+ if(t.trim()!==n){m.className='msg err';m.textContent='输入的名称不一致,已取消删除。';return}
+ const r1=await sb.from('submissions').delete().eq('season',n);
+ if(r1.error){m.className='msg err';m.textContent='删除数据失败:'+r1.error.message;return}
+ const r2=await sb.from('seasons').delete().eq('name',n);
+ if(r2.error){m.className='msg err';m.textContent='删除赛季失败:'+r2.error.message;return}
+ m.className='msg ok';m.textContent='已删除赛季 '+n+' 及其全部数据。';
+ $('season').value='';$('curLabel').textContent='未选择';rows=[];out=[];$('res').innerHTML='';$('info').textContent='';
+ const list=await loadTabs();if(list.length)pickSeason(list[0][0]);
 }
 
 function clearEntry(){['e_player','e_th','e_pros'].forEach(i=>$(i).value='');for(let j=0;j<7;j++)['e_o','e_s','e_d'].forEach(p=>$(p+j).value='');$('emsg').textContent=''}
