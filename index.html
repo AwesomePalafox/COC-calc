@@ -1,6 +1,7 @@
 <!DOCTYPE html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
+.ctr{text-align:center}.ctr table{margin-left:auto;margin-right:auto}
 body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:#f4f5f7;color:#222}
 .box{max-width:none;margin:0 auto;padding:14px 10px}
 .card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
@@ -22,9 +23,9 @@ th{background:#eef}
 tr.me td{background:#fff8d6}
 .formula{font-family:Cambria,"Times New Roman",serif;font-size:15px;background:#fafafa;border-radius:6px;padding:8px 12px;line-height:1.9}
 </style><title>部落联赛数据填报</title></head>
-<body><div class="box"><div class="card"><h1>部落联赛数据填报</h1>
+<body><div class="box"><div class="card ctr"><h1>部落联赛数据填报</h1>
 <label>赛季(由首领创建后才会出现在列表里)</label><select id="season" style="min-width:160px"></select>
-<label>游戏昵称</label><input id="player" style="width:200px" maxlength="30">
+<label>游戏昵称</label><input id="player" list="plist" autocomplete="off" style="width:200px" maxlength="30" placeholder="点击可选已录入昵称"><datalist id="plist"></datalist>
 <label>自己大本等级</label><input id="th" type="number" min="1" max="20" style="width:100px">
 <label>个人赛季末繁荣度(赛季结束后再填,平时可留空)</label><input id="prosperity" type="number" min="0" step="any" style="width:160px">
 <p style="font-size:12px;color:#666">每场进攻后填写。「奖励黑油」取千位:奖励 14500 黑油就填 14.5(填 14 也可以)。没打的留空。星数填 3 时,摧毁率自动变为 100。若这一场的对手大本比自己高 2 级或以上,请勾选该场的「大于自己2本或以上?」(得分规则见页面底部算法说明)。同一赛季、同一昵称重复提交以最新一次为准,输入内容会自动保存在本机。</p>
@@ -180,9 +181,21 @@ async function loadCloud(){
  $('view').innerHTML=v;
  $('vinfo').textContent=`共 ${rows.length} 人 · 更新于 ${new Date().toLocaleTimeString()}`;
 }
+let NICKS=[];
+async function loadNicks(){
+ const {data,error}=await sb.from('nicknames').select('name').order('name');
+ if(error)return;
+ NICKS=(data||[]).map(x=>x.name);
+ $('plist').innerHTML=NICKS.map(n=>`<option value="${esc(n)}"></option>`).join('');
+}
+async function rememberNick(name){
+ if(!name||NICKS.includes(name))return;
+ const {error}=await sb.from('nicknames').insert({name});
+ if(!error)loadNicks();
+}
 let tm;$('player').addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(loadCloud,500)});
-(async()=>{await Promise.all([loadSeasons(),loadParams()]);restoreDraft();loadCloud();
- setInterval(async()=>{if(document.hidden)return;const [ch]=await Promise.all([loadSeasons(),loadParams()]);if(ch)restoreDraft();loadCloud()},30000)})();
+(async()=>{await Promise.all([loadSeasons(),loadParams(),loadNicks()]);restoreDraft();loadCloud();
+ setInterval(async()=>{if(document.hidden)return;const [ch]=await Promise.all([loadSeasons(),loadParams(),loadNicks()]);if(ch)restoreDraft();loadCloud()},30000)})();
 
 async function submitData(){
  const m=$('msg');m.className='msg';m.textContent='';
@@ -200,7 +213,7 @@ async function submitData(){
  const prosperity=pv===''?null:parseFloat(pv);
  const {error}=await sb.from('submissions').insert({season,player,th,prosperity,attacks});
  if(error){m.className='msg err';m.textContent='提交失败:'+error.message;return}
- saveDraft();
+ saveDraft();rememberNick(player);
  m.className='msg ok';m.textContent='提交成功!上方排名和数据已刷新。';
  loadCloud();
 }

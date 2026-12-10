@@ -1,6 +1,8 @@
 <!DOCTYPE html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
+.ctr{text-align:center}.ctr table{margin-left:auto;margin-right:auto}
+.chip{display:inline-block;background:#eef;border:1px solid #cdd6f0;border-radius:14px;padding:3px 6px 3px 10px;margin:3px;font-size:13px}.chip b{cursor:pointer;color:#c0392b;margin-left:6px;font-weight:normal}
 #res{font-size:12px}#res th,#res td{padding:3px 4px;white-space:nowrap}
 body{font-family:-apple-system,"Microsoft YaHei",sans-serif;margin:0;background:#f4f5f7;color:#222}
 .box{max-width:900px;margin:0 auto;padding:14px}
@@ -29,7 +31,7 @@ th{background:#eef}
 <p><button onclick="login()">登录</button></p><div id="lmsg" class="msg err"></div></div>
 
 <div id="app" style="display:none">
-<div class="card"><h2>赛季</h2>
+<div class="card ctr"><h2>赛季</h2>
 <input id="newSeason" placeholder="20xx-xx,如 2027-01" maxlength="7" style="width:190px">
 <button onclick="createSeason()">创建 / 打开赛季</button><button class="gray" onclick="logout()">退出</button>
 <div id="smsg" class="msg"></div>
@@ -37,9 +39,9 @@ th{background:#eef}
 <div id="tabs"></div>
 <div id="seasonBar" style="margin-top:8px;padding-top:10px;border-top:1px solid #eee"></div></div>
 
-<div class="card"><h2>首领录入(可代任何人录入或修正)</h2>
+<div class="card ctr"><h2>首领录入(可代任何人录入或修正)</h2>
 <p style="margin:0 0 6px;font-size:14px">当前赛季:<b id="curLabel" style="color:#2f6fed">未选择</b></p>
-<label>玩家昵称</label><input id="e_player" style="width:200px" maxlength="30">
+<label>玩家昵称</label><input id="e_player" list="plist" autocomplete="off" style="width:200px" maxlength="30"><datalist id="plist"></datalist>
 <label>大本等级</label><input id="e_th" type="number" min="1" max="20" style="width:100px">
 <label>赛季末繁荣度</label><input id="e_pros" type="number" min="0" step="any" style="width:160px">
 <p style="font-size:12px;color:#666">奖励黑油取千位(14500 填 14.5)。没打的留空。星数填 3 时,摧毁率自动变为 100。对手大本比自己高 2 级或以上的进攻请勾选「大于自己2本或以上?」:2 星、1 星、0 星记下方「计算系数」里设定的固定值,3 星按公式但不低于设定的下限。同一赛季、同一玩家以最新录入为准,修正只需重新录入一次;排名表点「载入」可把该玩家现有数据填进这里再修改。</p>
@@ -58,6 +60,13 @@ th{background:#eef}
 <div id="info" class="msg"></div>
 <div style="overflow:auto;margin-top:8px"><table id="res"></table></div>
 <p style="font-size:12px;color:#666;margin:8px 0 0">星数为 3 的进攻,摧毁率一律按 100% 计算。</p></div>
+
+<div class="card"><h2>昵称管理</h2>
+<p style="font-size:12px;color:#666;margin:0 0 8px">成员提交或首领录入过的昵称会自动记录在这里,成员填写昵称时可从下拉里快速选择。删除昵称只影响下拉建议,不会删除已提交的成绩数据。</p>
+<input id="newNick" placeholder="新增昵称" maxlength="30" style="width:200px"><button onclick="addNick()">新增</button>
+<span id="nickCount" style="font-size:12px;color:#666;margin-left:6px"></span>
+<div id="nickMsg" class="msg"></div>
+<div id="nickList" style="margin-top:6px"></div></div>
 </div></div>
 <script>
 const SUPABASE_URL='https://tywmskhvvkvbbhiokwrm.supabase.co';
@@ -196,10 +205,42 @@ async function addEntry(){
  const pv=$('e_pros').value;
  const {error}=await sb.from('submissions').insert({season,player,th,prosperity:pv===''?null:parseFloat(pv),attacks});
  if(error){m.className='msg err';m.textContent='录入失败:'+error.message;return}
+ rememberNick(player).then(loadNicks);
  clearEntry();$('emsg').className='msg ok';$('emsg').textContent='已录入 '+player+'('+season+')。';
  load();loadTabs();
 }
 
+let NICKS=[];
+async function loadNicks(){
+ const {data,error}=await sb.from('nicknames').select('name').order('name');
+ if(error){$('nickMsg').className='msg err';$('nickMsg').textContent='读取昵称失败:'+error.message+'(请确认已运行 nicknames.sql)';return}
+ NICKS=(data||[]).map(x=>x.name);renderNicks();
+}
+function renderNicks(){
+ $('plist').innerHTML=NICKS.map(n=>`<option value="${esc(n)}"></option>`).join('');
+ $('nickCount').textContent='共 '+NICKS.length+' 个';
+ $('nickList').innerHTML=NICKS.map((n,i)=>`<span class="chip">${esc(n)}<b title="删除" onclick="delNick(${i})">✕</b></span>`).join('')||'<span style="color:#888;font-size:13px">还没有记录的昵称</span>';
+}
+async function rememberNick(name){
+ if(!name||NICKS.includes(name))return;
+ await sb.from('nicknames').insert({name});
+}
+async function addNick(){
+ const m=$('nickMsg');m.className='msg';m.textContent='';
+ const n=$('newNick').value.trim();
+ if(!n){m.className='msg err';m.textContent='请输入昵称';return}
+ if(NICKS.includes(n)){m.className='msg err';m.textContent='该昵称已存在';return}
+ const {error}=await sb.from('nicknames').insert({name:n});
+ if(error){m.className='msg err';m.textContent='新增失败:'+error.message;return}
+ $('newNick').value='';m.className='msg ok';m.textContent='已新增 '+n;loadNicks();
+}
+async function delNick(i){
+ const n=NICKS[i],m=$('nickMsg');if(n===undefined)return;
+ if(!confirm('从昵称列表中删除「'+n+'」?(不会删除该玩家已提交的成绩)'))return;
+ const {error}=await sb.from('nicknames').delete().eq('name',n);
+ if(error){m.className='msg err';m.textContent='删除失败:'+error.message;return}
+ m.className='msg ok';m.textContent='已删除 '+n;loadNicks();
+}
 async function login(){
  const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('pw').value});
  if(error){$('lmsg').textContent='登录失败:'+error.message;return}
@@ -208,7 +249,7 @@ async function login(){
 async function logout(){await sb.auth.signOut();location.reload()}
 async function showApp(){
  $('loginBox').style.display='none';$('app').style.display='block';
- await loadParams();
+ await loadParams();loadNicks();
  const list=await loadTabs();
  if(list.length)pickSeason(list[0][0]);
 }
